@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.8] - 2026-12-12
+
+### Changed
+- The controller image ships the Kubernetes Python client 37.0.3.
+
 ## [6.5.7] - 2026-11-11
 
 ### Added
