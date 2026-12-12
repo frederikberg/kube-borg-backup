@@ -2,8 +2,8 @@ apiVersion: v2
 name: kube-borg-backup
 description: "Kubernetes PVC snapshot and BorgBackup automation tool"
 type: application
-version: 6.5.7
-appVersion: "6.5.7"
+version: 6.5.8
+appVersion: "6.5.8"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/frederikberg/kube-borg-backup
 sources:
