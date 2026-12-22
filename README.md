@@ -59,7 +59,7 @@ The two CronJobs run on their own schedules and meet only at the VolumeSnapshots
 ## What you need
 
 - Kubernetes 1.25 or newer and Helm.
-- A Borg repository reachable over SSH (BorgBase or self-hosted), with a passphrase and an SSH key for it. Give the key append-only access to get the protection described above.
+- A Borg repository reachable over SSH (BorgBase or self-hosted), with a passphrase and an SSH key for it. Give the key append-only access to get the protection described above, and pin the server's host key with `borgbackup.sshKnownHosts` so backups cannot be sent to an impostor.
 - For snapshot mode, the default: a CSI driver with `VolumeSnapshot` support, a `VolumeSnapshotClass`, and a storage class that can create a PVC from a snapshot. Without snapshots, direct mode backs up the live PVC; its limits are in [docs/modes.md](docs/modes.md).
 
 ## Install

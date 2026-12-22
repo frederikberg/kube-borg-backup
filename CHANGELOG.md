@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.6.0] - 2026-12-22
+
+### Added
+- `borgbackup.sshKnownHosts` (per app or as a default) holds known_hosts lines for the borg server. When set, the runner's SSH connection accepts only those host keys (`StrictHostKeyChecking=yes`); when empty it keeps accepting any host key and logs a warning. The controller and the `kbb` CLI hand the value to every runner pod, so pinning needs chart, images and CLI on 6.6.0.
+
 ## [6.5.8] - 2026-12-12
 
 ### Changed

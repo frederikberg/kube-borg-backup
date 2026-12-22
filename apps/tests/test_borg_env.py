@@ -33,3 +33,22 @@ def test_files_cache_ttl_from_pod_env_wins(monkeypatch: pytest.MonkeyPatch) -> N
     common = load_common()
     env = common.get_borg_env(CONFIG, "/tmp/key")
     assert env["BORG_FILES_CACHE_TTL"] == "50"
+
+
+def test_no_known_hosts_accepts_any_host_key() -> None:
+    common = load_common()
+    env = common.get_borg_env(CONFIG, "/tmp/key")
+    assert "StrictHostKeyChecking=no" in env["BORG_RSH"]
+    assert "UserKnownHostsFile" not in env["BORG_RSH"]
+
+
+def test_known_hosts_pins_the_host_key(tmp_path: Path) -> None:
+    common = load_common()
+    key_file = tmp_path / "borg-ssh.key"
+    line = "example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample\n"
+    env = common.get_borg_env({**CONFIG, "sshKnownHosts": line}, str(key_file))
+    known_hosts = tmp_path / "known_hosts"
+    assert known_hosts.read_text(encoding="utf-8") == line
+    assert f"-o UserKnownHostsFile={known_hosts}" in env["BORG_RSH"]
+    assert "StrictHostKeyChecking=yes" in env["BORG_RSH"]
+    assert "StrictHostKeyChecking=no" not in env["BORG_RSH"]
