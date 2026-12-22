@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+import yaml
 from kubernetes import client
 from kubernetes.client.rest import ApiException
 
@@ -24,6 +25,7 @@ def fresh_state(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in bb._tracked_resources:
         bb._tracked_resources[key].clear()
     monkeypatch.setattr(bb, "_owner_references", [], raising=False)
+    monkeypatch.setattr(bb, "_ssh_known_hosts", "", raising=False)
 
 
 JOB_OWNER = {
@@ -94,6 +96,22 @@ def test_secret_carries_owner(core: Any, monkeypatch: pytest.MonkeyPatch) -> Non
     meta = core.secrets["s"]["metadata"]
     assert meta["ownerReferences"] == [JOB_OWNER]
     assert meta["labels"]["ephemeral"] == "true"
+
+
+def test_secret_hands_known_hosts_to_the_runner(core: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    line = "example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample\n"
+    monkeypatch.setattr(bb, "_ssh_known_hosts", line)
+
+    bb.create_borg_secret(core, "s", "repo", "pw", "key", {}, "data", "/data", 60, False, [], NS)
+
+    config = yaml.safe_load(core.secrets["s"]["stringData"]["config.yaml"])
+    assert config["sshKnownHosts"] == line
+
+
+def test_secret_without_known_hosts_omits_the_key(core: Any) -> None:
+    bb.create_borg_secret(core, "s", "repo", "pw", "key", {}, "data", "/data", 60, False, [], NS)
+
+    assert "sshKnownHosts" not in yaml.safe_load(core.secrets["s"]["stringData"]["config.yaml"])
 
 
 def test_pod_manifest_carries_owner_and_ephemeral_label(monkeypatch: pytest.MonkeyPatch) -> None:

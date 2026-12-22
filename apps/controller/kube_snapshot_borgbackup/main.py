@@ -49,6 +49,8 @@ _failures: list[str] = []
 # Job that owns this controller pod; set on every clone PVC, config secret and borg pod so
 # deleting the Job garbage-collects whatever a killed controller left behind.
 _owner_references: list[dict[str, Any]] = []
+# known_hosts lines for the borg server, handed to every runner pod; empty leaves the host key unpinned.
+_ssh_known_hosts: str = ""
 
 MANAGED_LABELS = {"app": "kube-borg-backup", "managed-by": "kube-borg-backup"}
 CLONE_MARKER = "-clone-"
@@ -437,6 +439,8 @@ def create_borg_secret(
         "cacheTheCache": cache_the_cache,
         "borgFlags": borg_flags,
     }
+    if _ssh_known_hosts:
+        config["sshKnownHosts"] = _ssh_known_hosts
 
     # Add retention if specified
     if retention:
@@ -1357,7 +1361,7 @@ def main() -> None:
     This maximizes parallelism - first backup starts as soon as first
     clone is ready, even if other clones are still provisioning.
     """
-    global _namespace, _core_api, _storage_api, _owner_references
+    global _namespace, _core_api, _storage_api, _owner_references, _ssh_known_hosts
 
     # Register SIGTERM handler
     signal.signal(signal.SIGTERM, lambda s, f: cleanup_all_resources())
@@ -1388,6 +1392,7 @@ def main() -> None:
     borg_repo = cfg.get("borgRepo")
     borg_passphrase = cfg.get("borgPassphrase")
     ssh_private_key = cfg.get("sshPrivateKey")
+    _ssh_known_hosts = cfg.get("sshKnownHosts") or ""
     cache_pvc = cfg.get("cachePVC", "borg-cache")
     cache_the_cache = cfg.get("cacheTheCache", False)
     retention = cfg.get("retention", {})

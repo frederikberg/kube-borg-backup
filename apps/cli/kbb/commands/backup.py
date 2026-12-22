@@ -52,6 +52,8 @@ def list_borg_archives(args: argparse.Namespace) -> None:
         if missing:
             print(f"Error: Config missing required fields: {', '.join(missing)}", file=sys.stderr)
             sys.exit(1)
+        if config.get('sshKnownHosts'):
+            borg_config['sshKnownHosts'] = config['sshKnownHosts']
 
         # Create ephemeral config Secret
         v1, _ = load_kube_client()
@@ -430,6 +432,8 @@ def restore_borg_archive(args: argparse.Namespace) -> None:
             'archiveName': args.archive_id,
             'targetPath': '/target'  # Standard rsync target
         }
+        if config.get('sshKnownHosts'):
+            restore_config_data['sshKnownHosts'] = config['sshKnownHosts']
 
         secret = client.V1Secret(
             metadata=client.V1ObjectMeta(name=secret_name, namespace=args.namespace),

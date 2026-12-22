@@ -104,6 +104,12 @@ borgbackup:
     monthly: 3
     yearly: 1
 
+  # known_hosts lines for the borg server(s), e.g. the output of
+  # `ssh-keyscan <host>` checked against the provider's fingerprints. When set,
+  # borg's SSH connection accepts only these host keys; when empty, any host
+  # key is accepted (the runner logs a warning). Can be overridden per app.
+  sshKnownHosts: ""
+
 ## =============================================================================
 ## Restore Configuration (v6.0.0+)
 ## =============================================================================

@@ -110,7 +110,18 @@ def get_borg_env(config: dict, ssh_key_file: str, cache_dir: str = '/cache') -> 
     env = os.environ.copy()
     env['BORG_REPO'] = config['borgRepo']
     env['BORG_PASSPHRASE'] = config['borgPassphrase']
-    env['BORG_RSH'] = f"ssh -o IdentityFile={ssh_key_file} -o IdentitiesOnly=yes -o StrictHostKeyChecking=no"
+    known_hosts = config.get('sshKnownHosts') or ''
+    if known_hosts.strip():
+        known_hosts_file = Path(ssh_key_file).parent / 'known_hosts'
+        known_hosts_file.write_text(known_hosts, encoding='utf-8')
+        host_key_opts = (
+            f"-o UserKnownHostsFile={known_hosts_file} -o GlobalKnownHostsFile=/dev/null"
+            " -o StrictHostKeyChecking=yes"
+        )
+    else:
+        logger.warning("sshKnownHosts is not set: accepting any host key of the borg server")
+        host_key_opts = "-o StrictHostKeyChecking=no"
+    env['BORG_RSH'] = f"ssh -o IdentityFile={ssh_key_file} -o IdentitiesOnly=yes {host_key_opts}"
     env['BORG_CACHE_DIR'] = cache_dir
     # All archives of an app share one files cache, and borg ages an entry on every
     # create that does not see its file. At borg's default of 20, a PVC whose backup
