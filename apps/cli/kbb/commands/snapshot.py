@@ -5,6 +5,7 @@ import signal
 import sys
 from typing import Any
 from kubernetes import client
+from kbb.restore_helpers import check_restore_target
 from kbb.utils import find_app_config, load_kube_client
 from common.hooks import execute_hooks
 
@@ -182,19 +183,7 @@ def restore_snapshot(args: argparse.Namespace) -> None:
         target_pvc = args.pvc if args.pvc else source_pvc
         print(f"Target PVC: {target_pvc}", flush=True)
 
-        # Verify target PVC exists
-        try:
-            v1.read_namespaced_persistent_volume_claim(target_pvc, args.namespace)
-        except client.exceptions.ApiException as e:
-            if e.status == 404:
-                print(
-                    f"Error: Target PVC '{target_pvc}' not found in namespace '{args.namespace}'",
-                    file=sys.stderr,
-                    flush=True
-                )
-                sys.exit(1)
-            print(f"Error checking PVC: {e}", file=sys.stderr, flush=True)
-            sys.exit(1)
+        check_restore_target(v1, args.namespace, target_pvc)
 
         # Step 5: Execute pre-hooks (fail-fast)
         pre_hooks = restore_config.get('preHooks', [])

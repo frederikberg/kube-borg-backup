@@ -11,6 +11,39 @@ from common.pod_monitor import PodMonitor
 from kbb.utils import load_kube_client
 
 
+def check_restore_target(v1: client.CoreV1Api, namespace: str, pvc_name: str) -> None:
+    """Exit unless a restore may copy into the PVC.
+
+    The PVC has to exist and must not be a CloudNativePG volume: a database keeps data and WAL on
+    separate volumes and has further instances with their own copies, so copying files into one
+    volume does not restore it. Call this before any restore hook runs.
+
+    Args:
+        v1: CoreV1Api client
+        namespace: Kubernetes namespace
+        pvc_name: Target PVC name
+    """
+    try:
+        pvc = v1.read_namespaced_persistent_volume_claim(pvc_name, namespace)
+    except ApiException as e:
+        if e.status == 404:
+            print(f"Error: Target PVC '{pvc_name}' not found in namespace '{namespace}'", file=sys.stderr, flush=True)
+        else:
+            print(f"Error checking PVC: {e}", file=sys.stderr, flush=True)
+        sys.exit(1)
+
+    assert pvc.metadata is not None
+    # CloudNativePG sets this label on every volume of a database instance
+    if 'cnpg.io/pvcRole' in (pvc.metadata.labels or {}):
+        print(
+            f"Error: '{pvc_name}' is a CloudNativePG database volume. Copying into it does not restore "
+            "the database. Recover a new Cluster from the snapshots or from new volumes "
+            "(spec.bootstrap.recovery.volumeSnapshots).",
+            file=sys.stderr, flush=True
+        )
+        sys.exit(1)
+
+
 def create_clone_pvc(
     namespace: str,
     snapshot_name: str,

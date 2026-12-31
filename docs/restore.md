@@ -33,7 +33,7 @@ kbb -n my-app -a my-app -r my-backup snap restore <snapshot name>
 
 `snap list` prints the `VolumeSnapshot` objects of the application's PVCs, newest first. `snap restore` takes one of those names and:
 
-- fails early when the snapshot is not ready or the target PVC does not exist;
+- fails early when the snapshot is not ready, the target PVC does not exist or it is a [database volume](#cloudnativepg-databases);
 - runs the restore pre-hooks;
 - creates a clone PVC from the snapshot, in the storage class the backup of that PVC uses;
 - starts a pod that runs `rsync --delete` from the clone into the target PVC;
@@ -49,6 +49,7 @@ kbb -n my-app -a my-app -r my-backup backup restore <archive name>
 `backup list` starts a short pod that reads the repository and prints the application's archives. `backup restore` takes the name from the first column and:
 
 - picks the target PVC from the archive's prefix, or uses `--pvc`;
+- fails early when that PVC does not exist or is a [database volume](#cloudnativepg-databases);
 - runs the pre-hooks;
 - starts a privileged pod that mounts the archive over FUSE and runs `rsync --delete` into the target PVC;
 - runs the post-hooks only when the copy succeeded, then removes the pod and its config Secret.
@@ -59,3 +60,12 @@ kbb -n my-app -a my-app -r my-backup backup restore <archive name>
 - `--pvc <name>` restores into a different PVC, for example an empty one next to the original to inspect old data. Without it, a snapshot goes back to its own source PVC.
 - Neither restore has a timeout: a large archive can take hours. `Ctrl-C` or `SIGTERM` stops the pods and removes the temporary objects.
 - A snapshot restore pod uses `restore.pod.image` of the chart values, an archive restore pod the Borg pod image; both default to the `backup-runner` image.
+
+## CloudNativePG databases
+
+Neither restore command copies into a volume of a CloudNativePG instance, recognised by its `cnpg.io/pvcRole` label: both exit before any hook runs. A database keeps data and WAL on separate volumes and has further instances with their own copies, so copying files into one volume does not restore it.
+
+Recover a new `Cluster` instead, with [`spec.bootstrap.recovery.volumeSnapshots`](https://cloudnative-pg.io/documentation/current/recovery/). Its `storage` and `walStorage` entries each name a `VolumeSnapshot` or a `PersistentVolumeClaim`; with a separate WAL volume, take both from the same run:
+
+- from snapshots: the `VolumeSnapshot` objects that `snap list` prints;
+- from Borg archives: new, empty PVCs, each filled with `backup restore <archive name> --pvc <new pvc>`. Restore hooks run for these restores too.
