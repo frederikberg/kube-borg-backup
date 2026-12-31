@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.7.0] - 2026-12-31
+
 ### Changed
 - `kbb snap restore` and `kbb backup restore` refuse a target PVC that belongs to a CloudNativePG instance (label `cnpg.io/pvcRole`) and exit before any restore hook runs. Copying files into one volume does not restore such a database; recover a new `Cluster` with `spec.bootstrap.recovery.volumeSnapshots` instead.
 
