@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.8.0] - 2026-12-31
+
+### Added
+- `snapshot.pvcs[].after` names another volume of the same list that has to be cut first: the controller takes this volume's snapshot only once the other one is ready, for example a database's write-ahead log after its data. Volumes linked this way are kept together: if one of them gets no ready snapshot, the run deletes what it took of the others and prunes none of them, so their newest ready snapshots still come from one run. An unknown name or a circle stops the run before any hook. Volumes without `after` are still snapshotted in parallel. Needs the controller image on 6.8.0; an older one ignores the key.
+
 ## [6.7.0] - 2026-12-31
 
 ### Changed
