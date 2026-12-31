@@ -14,7 +14,7 @@ from kubernetes import client
 from kubernetes.client.rest import ApiException
 
 APPS = Path(__file__).resolve().parents[1]
-for sub in (APPS, APPS / "controller"):
+for sub in (APPS, APPS / "controller", APPS / "cli"):
     if str(sub) not in sys.path:
         sys.path.insert(0, str(sub))
 

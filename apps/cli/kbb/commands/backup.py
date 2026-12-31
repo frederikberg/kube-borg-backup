@@ -12,6 +12,7 @@ from kubernetes.client.exceptions import ApiException
 
 from common.archives import archive_matches
 from common.pod_monitor import PodMonitor
+from kbb.restore_helpers import check_restore_target
 from kbb.utils import find_app_config, load_kube_client
 
 
@@ -398,15 +399,7 @@ def restore_borg_archive(args: argparse.Namespace) -> None:
             target_pvc = matching_backups[0]['pvc']
             print(f"Auto-detected target PVC from backup '{backup_name}': {target_pvc}")
 
-        # Verify target PVC exists
-        try:
-            v1.read_namespaced_persistent_volume_claim(target_pvc, args.namespace)
-        except ApiException as e:
-            if e.status == 404:
-                print(f"Error: Target PVC '{target_pvc}' not found in namespace '{args.namespace}'", file=sys.stderr)
-                sys.exit(1)
-            print(f"Error checking PVC: {e}", file=sys.stderr)
-            sys.exit(1)
+        check_restore_target(v1, args.namespace, target_pvc)
 
         print(f"Target PVC: {target_pvc}")
 
