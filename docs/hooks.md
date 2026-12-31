@@ -8,7 +8,7 @@ Set per PVC under `snapshot.pvcs[].hooks`, as `pre` and `post` lists of exec hoo
 
 - Hooks run sequentially in the listed order.
 - `wait: true` (the default) blocks until the command ends, which is how a hook delays the snapshots, for example a `sleep` after a checkpoint.
-- `wait: false` starts the command in the background and continues. The snapshots are taken while it runs, which fits `pg_backup_start()` followed by a sleep and `pg_backup_stop()` in one `psql` session.
+- `wait: false` starts the command in the background and continues. The snapshots are taken while it runs, which fits `pg_backup_start()` followed by a sleep and `pg_backup_stop()` in one `psql` session. Volumes ordered with `after` are cut one after the other, so the sleep has to cover all of them ([how-it-works.md](how-it-works.md#snapshot-run)).
 - `startedMarker` with `startedTimeoutSeconds` on a background hook makes the run wait until the command has printed the marker to stdout. A hook that fails, ends without the marker or stays silent for the timeout aborts the run before any snapshot. Without a marker the snapshots start immediately.
 - A background pre-hook that fails later in the cycle discards that cycle's snapshots and skips pruning.
 - Post-hooks run on every exit path, including a failed run and `SIGTERM`.

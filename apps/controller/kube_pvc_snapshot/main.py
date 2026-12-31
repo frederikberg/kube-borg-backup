@@ -14,6 +14,7 @@ following structure::
       pvcs:
         - name: postgres-data
           snapshotClass: longhorn
+          after: other-volume  # optional: cut only once that volume's snapshot is ready
           hooks:
             pre:
               - pod: postgres-0
@@ -28,8 +29,10 @@ following structure::
               - pod: postgres-0
                 command: ["psql", "-c", "SELECT pg_backup_stop()"]
 
-It executes pre-hooks sequentially, creates snapshots in parallel, then runs
-post-hooks. Post-hooks ALWAYS run (even on failure) and also run on SIGTERM.
+It executes pre-hooks sequentially, creates snapshots in parallel (a volume with
+``after`` follows the one it names, and volumes linked that way keep their
+snapshots of a run only all together), then runs post-hooks. Post-hooks ALWAYS
+run (even on failure) and also run on SIGTERM.
 """
 
 from __future__ import annotations
@@ -195,19 +198,28 @@ def discard_snapshots(api: client.CustomObjectsApi, names: list[str], namespace:
     """Delete this cycle's snapshots so none of them is kept as a good restore point."""
     for name in names:
         try:
-            api.delete_namespaced_custom_object(GROUP, VERSION, namespace, PLURAL, name)
+            k8s_api_retry(
+                operation=lambda: api.delete_namespaced_custom_object(GROUP, VERSION, namespace, PLURAL, name),
+                context=f"discarding snapshot {name}",
+            )
             print(f"🗑️  Discarded snapshot {name}")
         except ApiException as exc:
-            print(f"⚠️  Failed to discard snapshot {name}: {exc}", file=sys.stderr)
+            if exc.status != 404:
+                print(f"⚠️  Failed to discard snapshot {name}: {exc}", file=sys.stderr)
 
 
 def create_snapshot(
     api: client.CustomObjectsApi,
     pvc_name: str,
     snapshot_class: str,
-    namespace: str
+    namespace: str,
+    named: dict[str, str]
 ) -> str:
     """Create a VolumeSnapshot for a PVC.
+
+    Args:
+        named: Receives the snapshot's name under the PVC's before the API is called, so the
+            caller can delete a snapshot that exists although this call or a later wait failed.
 
     Returns:
         Snapshot name
@@ -229,6 +241,7 @@ def create_snapshot(
         },
     }
 
+    named[pvc_name] = snap_name
     k8s_api_retry(
         operation=lambda: api.create_namespaced_custom_object(
             GROUP, VERSION, namespace, PLURAL, body
@@ -299,20 +312,72 @@ def unready_consumers(
     return stale
 
 
+def snapshot_order(pvcs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Order the volumes so that each one follows the volume its ``after`` names.
+
+    Raises:
+        ValueError: If ``after`` is not the name of a volume in the list, or the references
+            form a circle.
+    """
+    names = [cfg.get("name") for cfg in pvcs]
+    for cfg in pvcs:
+        after = cfg.get("after")
+        if after is not None and after not in names:
+            raise ValueError(f"{cfg.get('name')}: after names '{after}', which is not in snapshot.pvcs")
+
+    ordered: list[dict[str, Any]] = []
+    placed: set[Any] = set()
+    pending = list(pvcs)
+    while pending:
+        free = [cfg for cfg in pending if cfg.get("after") is None or cfg["after"] in placed]
+        if not free:
+            stuck = ", ".join(str(cfg.get("name")) for cfg in pending)
+            raise ValueError(f"after forms a circle, so these volumes can never be cut: {stuck}")
+        ordered.extend(free)
+        placed.update(cfg.get("name") for cfg in free)
+        pending = [cfg for cfg in pending if cfg not in free]
+    return ordered
+
+
+def linked_volumes(ordered_pvcs: list[dict[str, Any]]) -> list[set[str]]:
+    """Group the volumes that ``after`` joins, directly or through others.
+
+    Args:
+        ordered_pvcs: The volumes as returned by snapshot_order.
+    """
+    group_of: dict[str, set[str]] = {}
+    for cfg in ordered_pvcs:
+        after = cfg.get("after")
+        if after is not None:
+            group = group_of.setdefault(after, {after})
+            group.add(cfg["name"])
+            group_of[cfg["name"]] = group
+    return list({id(group): group for group in group_of.values()}.values())
+
+
 def create_snapshot_for_pvc(
     api: client.CustomObjectsApi,
     core_api: client.CoreV1Api,
     pvc_config: dict[str, Any],
     namespace: str,
-    grace_seconds: int
+    grace_seconds: int,
+    named: dict[str, str],
+    predecessor: concurrent.futures.Future[str] | None = None
 ) -> str:
     """Create and wait for snapshot for a single PVC.
 
+    Args:
+        named: See create_snapshot.
+        predecessor: The snapshot this one has to follow; it is waited for until it is ready.
+
     Raises:
-        RuntimeError: If a pod mounting the PVC has been unready past the grace, since its
-            volume is no longer being kept current and a snapshot would pass stale data off
-            as fresh.
+        RuntimeError: If the predecessor failed, or a pod mounting the PVC has been unready
+            past the grace, since its volume is no longer being kept current and a snapshot
+            would pass stale data off as fresh.
     """
+    if predecessor is not None and predecessor.exception() is not None:
+        raise RuntimeError(f"not cut, because the snapshot of {pvc_config['after']} it follows failed")
+
     pvc_name = pvc_config.get("name")
     snapshot_class = pvc_config.get("snapshotClass")
 
@@ -324,7 +389,7 @@ def create_snapshot_for_pvc(
         raise RuntimeError(f"refusing to snapshot {pvc_name}: mounted by {', '.join(stale)}")
 
     print(f"📸 Creating snapshot for PVC: {pvc_name}")
-    snap_name = create_snapshot(api, pvc_name, snapshot_class, namespace)
+    snap_name = create_snapshot(api, pvc_name, snapshot_class, namespace, named)
     print(f"⏳ Waiting for snapshot {snap_name} to become ready...")
     wait_snapshot_ready(api, snap_name, namespace)
     print(f"✅ Snapshot {snap_name} ready!")
@@ -553,9 +618,17 @@ def main() -> None:
             log_msg(f"❌ Invalid hook config: {exc}")
             sys.exit(2)
 
+    try:
+        ordered_pvcs = snapshot_order(pvcs)
+    except ValueError as exc:
+        log_msg(f"❌ Invalid snapshot order: {exc}")
+        sys.exit(2)
+
     snapshot_failed = False
     failed_pvcs: set[str] = set()
     cycle_snapshots: list[str] = []
+    named: dict[str, str] = {}
+    futures: dict[concurrent.futures.Future[str], dict[str, Any]] = {}
     background_hook_futures: dict[str, concurrent.futures.Future] = {}
     hook_executor = None
 
@@ -608,28 +681,44 @@ def main() -> None:
                         wait_for_hook_start(started, future, hook_id, gate_timeout)
                         print(f"✅ [{hook_id}] Started")
 
-        # Step 2: Create snapshots in parallel
+        # Step 2: Create the snapshots, in parallel except where `after` orders them
         print(f"\n{'='*60}")
-        print(f"📸 Creating {len(pvcs)} snapshot(s) in parallel")
+        print(f"📸 Creating {len(pvcs)} snapshot(s)")
         print(f"{'='*60}\n")
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(pvcs)) as executor:
-            futures = {
-                executor.submit(
-                    create_snapshot_for_pvc, custom_api, core_api, pvc_cfg, namespace, grace_seconds
-                ): pvc_cfg
-                for pvc_cfg in pvcs
-            }
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(pvcs)) as executor:
+                by_name: dict[Any, concurrent.futures.Future[str]] = {}
+                for pvc_cfg in ordered_pvcs:
+                    future = executor.submit(
+                        create_snapshot_for_pvc, custom_api, core_api, pvc_cfg, namespace, grace_seconds,
+                        named, by_name.get(pvc_cfg.get("after")),
+                    )
+                    futures[future] = pvc_cfg
+                    by_name[pvc_cfg.get("name")] = future
 
-            for future in concurrent.futures.as_completed(futures):
-                pvc_cfg = futures[future]
-                try:
-                    cycle_snapshots.append(future.result())
-                except Exception as exc:
-                    pvc_name = pvc_cfg.get("name", "unknown")
-                    print(f"❌ Failed to create snapshot for {pvc_name}: {exc}", file=sys.stderr)
-                    snapshot_failed = True
-                    failed_pvcs.add(pvc_name)
+                for future in concurrent.futures.as_completed(futures):
+                    pvc_cfg = futures[future]
+                    try:
+                        cycle_snapshots.append(future.result())
+                    except Exception as exc:
+                        pvc_name = pvc_cfg.get("name", "unknown")
+                        print(f"❌ Failed to create snapshot for {pvc_name}: {exc}", file=sys.stderr)
+                        snapshot_failed = True
+                        failed_pvcs.add(pvc_name)
+        finally:
+            # Linked volumes are only usable from one run, so a run that did not get all of a
+            # group keeps none of it and prunes none of it. This also covers an interrupted run.
+            succeeded = {cfg.get("name") for future, cfg in futures.items() if future.exception() is None}
+            for group in linked_volumes(ordered_pvcs):
+                if group <= succeeded:
+                    continue
+                print(f"❌ Incomplete snapshot of linked volumes {', '.join(sorted(group))}: "
+                      "keeping none of this run", file=sys.stderr)
+                discarded = [named[name] for name in sorted(group) if name in named]
+                discard_snapshots(custom_api, discarded, namespace)
+                cycle_snapshots = [name for name in cycle_snapshots if name not in discarded]
+                failed_pvcs.update(group)
 
         # Step 3: Wait for background pre-hooks to complete. A hook that failed may have left
         # the volumes unquiesced, so none of this cycle's snapshots is kept as a restore point.

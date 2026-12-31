@@ -171,6 +171,17 @@ restore:
 #               - pod: postgres-0
 #                 command: ["echo", "Snapshot complete"]
 #
+#         # Volumes are snapshotted in parallel. `after` names another volume of this list:
+#         # this one is then cut only once that volume's snapshot is ready, for data that has
+#         # to be newer than it, such as a write-ahead log kept on its own volume. Volumes linked
+#         # by `after` are kept together: if one of them gets no ready snapshot, the run deletes
+#         # what it took of the others, counts all of them as failed and prunes none of them.
+#         # An unknown name or a circle stops the run before any hook.
+#         # A background pre-hook that holds the application quiet has to last for both.
+#         - name: db-wal
+#           snapshotClass: longhorn
+#           after: db-data
+#
 #     # Borg backup config
 #     borgbackup:
 #       borgRepo: borgbase-main  # Reference from borgRepos above

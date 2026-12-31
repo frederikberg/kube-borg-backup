@@ -45,6 +45,11 @@ apps:
                 container: postgres
                 # wait: true (default) - Blocks to delay snapshots after checkpoint
                 command: ["sleep", "5"]
+        # With the write-ahead log on a volume of its own, cut it after the data volume, so
+        # that it is never the older of the two (and back it up under borgbackup.pvcs too):
+        # - name: postgres-wal
+        #   snapshotClass: longhorn
+        #   after: postgres-data
 
     # BorgBackup configuration
     borgbackup:

@@ -44,7 +44,7 @@ postgres-data-snap-20260610040005                  postgres-data                
 flowchart LR
     subgraph snapshot["Snapshot CronJob"]
         direction LR
-        pre["pre-hooks"] --> snap["VolumeSnapshots in parallel"] --> post["post-hooks"] --> prune["tiered retention"]
+        pre["pre-hooks"] --> snap["VolumeSnapshots"] --> post["post-hooks"] --> prune["tiered retention"]
     end
     subgraph backup["Backup CronJob"]
         direction LR
